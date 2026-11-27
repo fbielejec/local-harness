@@ -7,8 +7,8 @@ Wants=network.target
 Type=simple
 User=@USER_NAME@
 Group=@GROUP_NAME@
-# The deployed rag/ workspace root, so data/route_tree.json + data/manifest.jsonl
-# resolve. Rendered from the clone deploy-units.sh runs out of.
+# The rag/ workspace root in the sibling MyClawBot clone, so data/route_tree.json +
+# data/manifest.jsonl resolve.
 WorkingDirectory=@RAG_WORKDIR@
 Environment=QDRANT_URL=http://localhost:6334
 Environment=GEN_BASE_URL=http://localhost:8080/v1

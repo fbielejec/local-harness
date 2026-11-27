@@ -45,3 +45,18 @@ def call(method: str, path: str, body: dict | None = None) -> tuple[int, dict | 
             return response.status, json.loads(response.read() or "null")
     except urllib.error.HTTPError as error:
         return error.code, json.loads(error.read() or "null")
+
+
+def ok(status: int, body, what: str):
+    """`body` of a call that answered 200; any other status exits, naming `what` failed."""
+    if status != 200:
+        sys.exit(f"{what} failed: HTTP {status} {body}")
+    return body
+
+
+def upsert(kind: str, item_id: str, form: dict, get_path: str, update_path: str) -> None:
+    """Create or update a workspace item. A missing item answers 401 or 404, not 200."""
+    exists = call("GET", get_path)[0] == 200
+    path = update_path if exists else f"/api/v1/{kind}/create"
+    ok(*call("POST", path, form), f"{kind} {item_id}")
+    print(f"{'updated' if exists else 'created'} {kind[:-1]} {item_id}")

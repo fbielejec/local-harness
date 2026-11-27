@@ -386,7 +386,67 @@ designer called `render_design` on the photo (~25 s for reply + render), then a 
 things. Tune cost in Workspace → Tools → Render Design → Valves (`quality`, `daily_renders_per_user`).
 ⚠️ Set a **monthly spend limit** on the OpenAI project — the daily cap resets on container restart.
 
+## Marketplace search model — 2026-11-27
+
+A third entry in the model menu, for the two household accounts (not guests): **Marketplace**
+searches 2dehands and eBay for occasions, offers and specific items — what Exa and DeepSeek do
+badly. Runs on the local Qwen; only the search terms leave the house. The search tools come from
+the sibling repo **MyClawBot** (`../MyClawBot`), served search-only over HTTP by
+`marketplace-mcp.service`. Design: `docs/plans/2026-11-27-marketplace-search-openwebui-design.md`.
+
+```bash
+# on weebeastie; MyClawBot cloned beside this repo, its .env holding the EBAY_* keys
+make build-marketplace                       # npm ci (first time) + tsc in ../MyClawBot
+UNITS=marketplace-mcp make deploy-units      # render + install + enable the unit (sudo)
+UNITS=marketplace-mcp make restart-server    # start ONLY this unit; llama-server keeps its warm cache
+make install-marketplace                     # household group + MCP tool server + preset; safe to re-run
+make test-openwebui                          # installer + tool unit tests, inside the container
+```
+
+Smoke-tested 2026-11-27 through the browser's code path: *"tweedehands Trotec TTK 75 E, max 150
+euro, vergelijk 2dehands en eBay"* → Qwen called both tools in one turn (eBay with `site: DE`,
+`deliveryCountry: BE`, `maxPrice: 150`), answered in Dutch with links, and flagged that eBay's
+only hit was a TTK **30** — 40 s, ~1.7k prompt tokens. Set `TWEEDEHANDS_HOME_POSTCODE` in
+MyClawBot's `.env` for distances from home.
+
+## Model menu at a glance — 2026-11-27
+
+A **preset** is an Open WebUI model entry that wraps a base model with its own system prompt,
+skills, pre-selected tools, capability switches and access grants. The plain models in the menu
+have no such settings, so they get every default. As found in the live database:
+
+|                                                   | Qwen3-Coder (plain)            | gpt-5.6-sol (plain)    | Interior Designer | Marketplace              |
+|---------------------------------------------------|--------------------------------|------------------------|-------------------|--------------------------|
+| Base model                                        | local llama-server             | OpenAI, 2nd connection | `gpt-5.6-sol`     | local Qwen               |
+| Database entry                                    | access grants only             | none                   | full preset       | full preset              |
+| System prompt                                     | none                           | none                   | yes               | yes                      |
+| Skill                                             | none                           | none                   | `interior-design` | none                     |
+| Tools pre-selected                                | none                           | none                   | `render_design`   | `server:mcp:marketplace` |
+| Function calling                                  | native (default)               | native (default)       | native            | native                   |
+| Built-in tools (chat search, notes, memory tools) | **on**                         | **on**                 | off               | off                      |
+| Memory                                            | **allowed**                    | **allowed**            | off               | off                      |
+| Web Search / Code Interpreter switches            | on                             | on                     | off               | off                      |
+| Image upload                                      | on (Qwen can't see images)     | on                     | on                | off                      |
+| Visible to                                        | 3 accounts, granted one by one | admin only             | everyone          | `household` group        |
+
+- **Memory "allowed"** means the model permits it. Memories are only used when that person has
+  switched Memory on in their own settings; memory is enabled server-wide.
+- **Pre-selected tools** are switched on by the browser in each new chat, and a user can switch
+  one off. A skill is always applied.
+- **Global filters run on every model, presets included.** The *DeepSeek Search* switch therefore
+  also appears in Marketplace and Interior Designer chats; it only runs while switched on. The EP
+  RAG router filter was the other one, and ran on every turn with no switch, so EP document text
+  could reach OpenAI from an Interior Designer chat. It was removed on 2026-11-27 (unused, and it
+  added latency to every turn). If EP Q&A comes back to the chat, it should be its own preset.
+- *Arena Model* also appears in the model list: it is Open WebUI's built-in model comparison,
+  not a preset.
+
 # EP-Committee RAG — 2026-07-11
+
+> **Moved 2026-11-27:** the `rag/` workspace now lives in the sibling repo
+> **MyClawBot** (`../MyClawBot/rag`), beside the marketplace server. This repo still deploys
+> `rag-mcp` (`make build-rag`, `deploy/rag-mcp.service`) and Qdrant (`deploy/qdrant/`). Paths below
+> that start with `rag/` are relative to MyClawBot.
 
 A grounded, cited Q&A assistant over EMPL/REGI/IMCO committee PDFs. 
 Rust ingestion + index; org-babel notebooks for the debugging drills 
@@ -395,7 +455,7 @@ and the hand-stitched query path. Full design: `docs/plans/2026-07-10-ep-committ
 **Stack:** Qdrant v1.18 (`deploy/qdrant/`) · `BAAI/bge-small-en-v1.5` embeddings (candle, pure
 Rust) · generator = the loopback `llama-server` (`:8080/v1`). One code path, two deploys via env.
 
-**Run (from `rag/`; all run targets are `--release` — candle in debug is 10–50× slower):**
+**Run (from `../MyClawBot/rag/`; all run targets are `--release` — candle in debug is 10–50× slower):**
 ```bash
 make pipeline        # qdrant-up → fetch → ingest → index   (12 PDFs → 490 chunks → Qdrant)
 make parity          # candle vs sentence-transformers embed parity gate (cosine 1.0)
@@ -432,6 +492,9 @@ Stop later: `pkill -f "ssh -fN -L 16333"`.
   that was already running. Rather than keep a second, unproven front door to the same index, the
   crate and its unit file are deleted — recoverable from git, and the plan that produced it stays
   in `docs/plans/` as the record.
+- **`/route` filter removed from Open WebUI (2026-11-27)** — nobody used it, and as a global filter
+  it called `rag-mcp` on every turn of every model. `rag-mcp` itself still runs (Qwen-Code uses its
+  MCP tool on `:8082`).
 - **Next** — the two named debugging drills (embedding-mismatch, confidence-blind fusion) + eval
   harness.
 
@@ -518,9 +581,10 @@ keys. See the warning at the top of `CLAUDE.md`.
 - `docs/autoperf-reports/2026-07-06-autoperf-report.md` — tuning results (every config tried).
 - `evals/` — the coding-quality gate · `results.tsv` — raw per-config numbers.
 - `docs/plans/2026-07-10-ep-committee-rag-design.md` — EP-committee RAG design + status.
-- `docs/plans/2026-07-11-openwebui-rag-integration-design.md` — wiring the RAG behind Open WebUI (superseded: shipped as the `/route` filter against `rag-mcp`).
+- `docs/plans/2026-07-11-openwebui-rag-integration-design.md` — wiring the RAG behind Open WebUI (superseded: shipped as the `/route` filter against `rag-mcp`, itself removed 2026-11-27).
 - `docs/plans/2026-07-11-rag-server-implementation-plan.md` — the `rag-server` build plan (historical; the service was removed 2026-09-03).
 - `docs/plans/2026-07-08-lan-chat-frontend-openwebui-design.md` — the Open WebUI chat frontend.
 - `docs/plans/2026-11-16-interior-designer-openwebui-design.md` — the Interior Designer model (OpenAI).
+- `docs/plans/2026-11-27-marketplace-search-openwebui-design.md` — the Marketplace model (2dehands + eBay search, MyClawBot MCP).
 - `docs/plans/2026-07-16-remote-model-access-design.md` — remote access via WireGuard (design + rejected alternatives).
 - `docs/plans/2026-07-16-remote-model-access-implementation-plan.md` — the 13-task WireGuard build plan.

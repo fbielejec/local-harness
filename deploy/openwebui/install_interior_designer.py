@@ -25,22 +25,8 @@ OPENAI_URL = "https://api.openai.com/v1"
 PUBLIC_READ = [{"principal_type": "user", "principal_id": "*", "permission": "read"}]
 
 
-def ok(status: int, body, what: str):
-    if status != 200:
-        sys.exit(f"{what} failed: HTTP {status} {body}")
-    return body
-
-
-def upsert(kind: str, item_id: str, form: dict, get_path: str, update_path: str) -> None:
-    """Create or update a workspace item. A missing item answers 401 or 404, not 200."""
-    exists = owui.call("GET", get_path)[0] == 200
-    path = update_path if exists else f"/api/v1/{kind}/create"
-    ok(*owui.call("POST", path, form), f"{kind} {item_id}")
-    print(f"{'updated' if exists else 'created'} {kind[:-1]} {item_id}")
-
-
 def ensure_connection(model_id: str, api_key: str) -> None:
-    config = ok(*owui.call("GET", "/openai/config"), "read connections")
+    config = owui.ok(*owui.call("GET", "/openai/config"), "read connections")
     urls, keys = config["OPENAI_API_BASE_URLS"], config["OPENAI_API_KEYS"]
     configs = config.get("OPENAI_API_CONFIGS") or {}
     if OPENAI_URL in urls:
@@ -66,7 +52,7 @@ def ensure_connection(model_id: str, api_key: str) -> None:
         "OPENAI_API_KEYS": keys,
         "OPENAI_API_CONFIGS": configs,
     }
-    ok(*owui.call("POST", "/openai/config/update", form), "update connections")
+    owui.ok(*owui.call("POST", "/openai/config/update", form), "update connections")
     print(f"connection {OPENAI_URL} (#{index}) allows {configs[str(index)]['model_ids']}")
 
 
@@ -84,8 +70,8 @@ def install_skill(path: Path) -> None:
         "is_active": True,
         "access_grants": PUBLIC_READ,
     }
-    upsert("skills", skill_id, form, f"/api/v1/skills/id/{skill_id}",
-           f"/api/v1/skills/id/{skill_id}/update")
+    owui.upsert("skills", skill_id, form, f"/api/v1/skills/id/{skill_id}",
+                f"/api/v1/skills/id/{skill_id}/update")
 
 
 def install_tool(path: Path, api_key: str) -> None:
@@ -98,21 +84,21 @@ def install_tool(path: Path, api_key: str) -> None:
         "meta": {"description": owui.frontmatter(content, "description"), "manifest": {}},
         "access_grants": PUBLIC_READ,
     }
-    upsert("tools", tool_id, form, f"/api/v1/tools/id/{tool_id}",
-           f"/api/v1/tools/id/{tool_id}/update")
+    owui.upsert("tools", tool_id, form, f"/api/v1/tools/id/{tool_id}",
+                f"/api/v1/tools/id/{tool_id}/update")
 
     # Keep valves an admin may have tuned in the UI; only the key is ours to set.
     valves = owui.call("GET", f"/api/v1/tools/id/{tool_id}/valves")[1] or {}
     valves["openai_api_key"] = api_key
-    ok(*owui.call("POST", f"/api/v1/tools/id/{tool_id}/valves/update", valves), "tool valves")
+    owui.ok(*owui.call("POST", f"/api/v1/tools/id/{tool_id}/valves/update", valves), "tool valves")
     print(f"set the OpenAI key on {tool_id}")
 
 
 def install_model(path: Path) -> None:
     form = {**json.loads(path.read_text()), "is_active": True, "access_grants": PUBLIC_READ}
     model_id = form["id"]
-    upsert("models", model_id, form, f"/api/v1/models/model?id={model_id}",
-           "/api/v1/models/model/update")
+    owui.upsert("models", model_id, form, f"/api/v1/models/model?id={model_id}",
+                "/api/v1/models/model/update")
 
 
 def main() -> None:

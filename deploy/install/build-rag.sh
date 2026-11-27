@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deploy/install/build-rag.sh — build and install the rag-mcp binary.
+# deploy/install/build-rag.sh — build and install the rag-mcp binary from MyClawBot/rag.
 #
 # Into ~/.cargo/bin, NOT target/release: `cargo clean` can delete a binary a
 # systemd unit points at, and the live POC unit already hit that (its ExecStart
@@ -10,6 +10,12 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 REPO="$(cd "$SCRIPT_DIR/../.." && pwd)"
+
+# The RAG workspace lives in the sibling MyClawBot clone; this repo only deploys it.
+# Same MYCLAWBOT_DIR default as deploy-units, so one override moves the build and
+# the unit's WorkingDirectory together.
+MYCLAWBOT_DIR="${MYCLAWBOT_DIR:-$(dirname "$REPO")/MyClawBot}"
+RAG_DIR="${RAG_DIR:-$MYCLAWBOT_DIR/rag}"
 
 RAG_BIN="${RAG_BIN:-$HOME/.cargo/bin/rag-mcp}"
 
@@ -40,8 +46,10 @@ main() {
   # --locked: a deploy builds the lockfile's versions rather than silently
   # resolving newer ones. cargo install refuses to overwrite by default, which is
   # the second guard for free; FORCE=1 adds --force.
-  log "cargo install rag-mcp (this builds the workspace; candle is slow)"
-  "$cargo" install --path "$REPO/rag/crates/mcp" --locked ${FORCE:+--force}
+  [ -f "$RAG_DIR/crates/mcp/Cargo.toml" ] \
+    || die "RAG workspace not found at $RAG_DIR — clone MyClawBot beside this repo, or set MYCLAWBOT_DIR= (or RAG_DIR=)."
+  log "cargo install rag-mcp from $RAG_DIR (this builds the workspace; candle is slow)"
+  "$cargo" install --path "$RAG_DIR/crates/mcp" --locked ${FORCE:+--force}
 
   [ -x "$RAG_BIN" ] || die "cargo install reported success but $RAG_BIN is missing — is CARGO_INSTALL_ROOT set?"
   log "rag-mcp installed at $RAG_BIN"

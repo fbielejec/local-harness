@@ -8,7 +8,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
-UNITS="${UNITS:-llama-server rag-mcp}"
+UNITS="${UNITS:-llama-server rag-mcp marketplace-mcp}"
 SUDO="${SUDO-sudo}"
 SUPERSEDES="${SUPERSEDES-rag-mcp:ep-rag-mcp}"
 
@@ -29,7 +29,10 @@ then re-run 'make restart-server'."
     fi
   done
 
-  warn "restarting: $UNITS — drops the warm KV cache; the next agent turn re-prefills (~190 s)"
+  case " $UNITS " in
+    *" llama-server "*) warn "restarting: $UNITS — drops the warm KV cache; the next agent turn re-prefills (~190 s)" ;;
+    *) log "restarting: $UNITS (llama-server untouched, KV cache stays warm)" ;;
+  esac
   for u in $UNITS; do $SUDO systemctl restart "$u"; done
   sleep 3
   local rc=0

@@ -1,0 +1,30 @@
+[Unit]
+Description=Marketplace search MCP (eBay + 2dehands, search tools only) for Open WebUI
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER_NAME@
+Group=@GROUP_NAME@
+# The MyClawBot clone. Its .env holds the eBay developer keys and the home postcode
+# (TWEEDEHANDS_HOME_POSTCODE), so neither ever enters this repo. Values in the file
+# override the Environment= lines below.
+WorkingDirectory=@MYCLAWBOT_DIR@
+EnvironmentFile=@MYCLAWBOT_DIR@/.env
+# Loopback only: Open WebUI runs on the host network and reaches it as localhost.
+Environment=MCP_HTTP_ADDR=127.0.0.1:8083
+# dist/http.js registers the two search tools and nothing that changes a listing —
+# Open WebUI runs tool calls without asking. An ABSOLUTE node path: nvm is not on
+# a system unit's PATH.
+ExecStart=@NODE_BIN@ @MYCLAWBOT_DIR@/dist/http.js
+Restart=always
+RestartSec=3
+# It only reads its own files and talks HTTPS outward.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

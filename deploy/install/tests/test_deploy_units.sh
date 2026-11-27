@@ -30,3 +30,12 @@ assert_status 0 "...accepts it once both are present" rag_workdir_ok "$_w"
 : > "$_w/data/manifest.jsonl"   # 0 bytes: an interrupted write, not a manifest
 assert_status 1 "...and rejects a 0-byte manifest" rag_workdir_ok "$_w"
 rm -rf "$_w"
+
+# --- marketplace_dir_ok: the script and EnvironmentFile systemd-analyze cannot see --
+_m="$(mktemp -d)"
+assert_status 1 "marketplace_dir_ok rejects an unbuilt clone" marketplace_dir_ok "$_m"
+mkdir -p "$_m/dist"; : > "$_m/dist/http.js"
+assert_status 1 "...still rejects it without .env" marketplace_dir_ok "$_m"
+: > "$_m/.env"
+assert_status 0 "...accepts it once both are present" marketplace_dir_ok "$_m"
+rm -rf "$_m"

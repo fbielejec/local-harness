@@ -184,3 +184,13 @@ assert_eq 1 "$rc" "resolve_model_path refuses an ambiguous cache"
 assert_contains "$msg" "ambiguous model" "...saying so"
 assert_contains "$msg" "Set MODEL_PATH=" "...and naming the escape hatch"
 rm -rf "$rdir"
+
+# ── resolve_node ────────────────────────────────────────────────────────────
+# $NODE wins when executable; a dead $NODE falls through rather than being trusted.
+_n="$(mktemp -d)"; printf '#!/bin/sh\n' > "$_n/node"; chmod +x "$_n/node"
+assert_eq "$_n/node" "$(NODE="$_n/node" resolve_node)" "resolve_node honours an executable \$NODE"
+assert_eq "$_n/node" "$(NODE=/nonexistent PATH="$_n:/usr/bin:/bin" resolve_node)" \
+  "resolve_node skips a missing \$NODE and finds node on PATH"
+assert_status 1 "resolve_node dies when there is no node anywhere" \
+  bash -c ". '$HERE/../lib.sh'; NODE= PATH=/usr/bin:/bin NVM_DIR='$_n' resolve_node"
+rm -rf "$_n"

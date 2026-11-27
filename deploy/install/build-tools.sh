@@ -11,7 +11,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 REPO="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-# Crate directories under rag/crates, not binary names — they differ.
+# The RAG workspace lives in the sibling MyClawBot clone; this repo only deploys it.
+# Same MYCLAWBOT_DIR default as deploy-units, so one override moves the build and
+# the unit's WorkingDirectory together.
+MYCLAWBOT_DIR="${MYCLAWBOT_DIR:-$(dirname "$REPO")/MyClawBot}"
+RAG_DIR="${RAG_DIR:-$MYCLAWBOT_DIR/rag}"
+
+# Crate directories under $RAG_DIR/crates, not binary names — they differ.
 TOOL_CRATES="${TOOL_CRATES:-ingest index parse embed fetch}"
 
 main() {
@@ -19,12 +25,12 @@ main() {
   local cargo crate
   cargo="$(resolve_cargo)"
   for crate in $TOOL_CRATES; do
-    [ -d "$REPO/rag/crates/$crate" ] || die "no such crate: rag/crates/$crate"
+    [ -d "$RAG_DIR/crates/$crate" ] || die "no such crate: $RAG_DIR/crates/$crate"
     log "cargo install $crate"
     # Not guarded on the binary the way build-rag is: these are developer tools
     # rebuilt on purpose, so --force is the sane default rather than an escape
     # hatch. Nothing systemd runs points at them, so replacing one is inert.
-    "$cargo" install --path "$REPO/rag/crates/$crate" --locked --force
+    "$cargo" install --path "$RAG_DIR/crates/$crate" --locked --force
   done
   log "pipeline tools installed into ${CARGO_INSTALL_ROOT:-$HOME/.cargo}/bin"
 }

@@ -1,5 +1,5 @@
 # Root Makefile — [client] laptop-side helpers for reaching weebeastie and
-# driving the harness. The RAG ingestion pipeline has its own Makefile in rag/.
+# driving the harness. The RAG pipeline lives in ../MyClawBot/rag (its own Makefile); this repo deploys rag-mcp.
 
 # REMOTE defaults to the home LAN. `make away` re-points it at the WireGuard tunnel —
 # target-specific variables propagate to prerequisites in GNU Make, so every tunnel-*
@@ -106,29 +106,37 @@ build-llama:
 fetch-model:
 	bash deploy/install/fetch-model.sh
 
-.PHONY: build-rag # [server] cargo install rag-mcp into ~/.cargo/bin (--locked)
+.PHONY: build-rag # [server] cargo install rag-mcp from ../MyClawBot/rag into ~/.cargo/bin (--locked)
 build-rag:
 	bash deploy/install/build-rag.sh
+
+.PHONY: build-marketplace # [server] build the marketplace search MCP server in ../MyClawBot (npm ci first time, then tsc)
+build-marketplace:
+	bash deploy/install/build-marketplace.sh
 
 .PHONY: deploy-units # [server] render+install systemd units and compose stacks (never restarts)
 deploy-units:
 	bash deploy/install/deploy-units.sh
 
-.PHONY: restart-server # [server] restart llama-server + rag-mcp (drops the warm KV cache)
+.PHONY: restart-server # [server] restart llama-server, rag-mcp, marketplace-mcp (drops the warm KV cache; UNITS=marketplace-mcp keeps it)
 restart-server:
 	bash deploy/install/restart-server.sh
 
-.PHONY: install-server # [server] build llama.cpp, fetch the model, build+install rag-mcp, deploy units
-install-server: build-llama fetch-model build-rag deploy-units
+.PHONY: install-server # [server] build llama.cpp, fetch the model, build+install rag-mcp + marketplace-mcp, deploy units
+install-server: build-llama fetch-model build-rag build-marketplace deploy-units
 	@echo "install-server complete. Nothing was restarted — 'make restart-server' when ready."
 
 .PHONY: install-designer # [server] install/update the Interior Designer model in Open WebUI (OpenAI; needs OPENAI_API_KEY in deploy/openwebui/.env)
 install-designer:
 	python3 deploy/openwebui/install_interior_designer.py
 
+.PHONY: install-marketplace # [server] install/update marketplace search in Open WebUI: household group, MCP tool server, Marketplace model
+install-marketplace:
+	python3 deploy/openwebui/install_marketplace.py
+
 .PHONY: test-openwebui # [server] unit-test the Open WebUI tools inside the running container (it has their deps)
 test-openwebui:
-	cd deploy/openwebui && tar c tools tests | docker exec -i open-webui sh -c \
+	cd deploy/openwebui && tar c tools tests owui.py install_marketplace.py models | docker exec -i open-webui sh -c \
 	  'd=$$(mktemp -d) && tar x --no-same-owner -C $$d && cd $$d && python -m unittest discover -s tests; s=$$?; rm -rf $$d; exit $$s'
 
 .PHONY: install-tools # [server] put the pipeline binaries (ingest, index, parse, embed, fetch) on PATH

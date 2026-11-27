@@ -20,6 +20,21 @@ resolve_cargo() {
   die "cargo not found. Tried \$CARGO, PATH, and ~/.cargo/bin/cargo."
 }
 
+# Absolute path of node, for a systemd ExecStart and for npm's own PATH. Same trap
+# as cargo, one level worse: node comes from nvm, which only an interactive shell
+# loads, and a system unit has no PATH from either. Falls back to nvm's `default`
+# alias, so the unit pins the version the box defaults to; an `nvm uninstall` of
+# that version breaks the unit until the next deploy-units.
+resolve_node() {
+  if [ -n "${NODE:-}" ] && [ -x "${NODE}" ]; then printf '%s\n' "$NODE"; return 0; fi
+  if command -v node >/dev/null 2>&1; then command -v node; return 0; fi
+  local nvm_sh="${NVM_DIR:-${HOME:-}/.nvm}/nvm.sh" node=""
+  # nvm.sh is not safe under `set -eu`; the subshell keeps that from leaking.
+  [ -s "$nvm_sh" ] && node="$(set +eu; . "$nvm_sh" >/dev/null 2>&1; nvm which default 2>/dev/null)"
+  if [ -n "$node" ] && [ -x "$node" ]; then printf '%s\n' "$node"; return 0; fi
+  die "node not found. Tried \$NODE, PATH, and nvm's default alias."
+}
+
 # "6.1" -> "61". nvidia-smi reports compute capability dotted; CMake wants it flat.
 arch_from_compute_cap() { printf '%s\n' "${1//./}"; }
 

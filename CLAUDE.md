@@ -51,6 +51,8 @@ laptop (this machine)                         remote: weebeastie 192.168.1.22
 | Model                                 | `unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:IQ4_XS` (~15.25 GiB, MoE 30B / ~3B active) — autoperf winner (2026-07-07); Q4_K_M was the prior default |
 | Server log                            | remote `~/llama-server.log`                                                                                                                        |
 | Qwen-Code scratch workspace           | laptop `~/qwen-scratch`                                                                                                                            |
+| RAG workspace (Rust) + `rag-mcp`      | sibling repo `../MyClawBot/rag` (moved there 2026-11-27) → `~/.cargo/bin/rag-mcp` → `rag-mcp.service`, `127.0.0.1:8082`; Qdrant compose stays in `deploy/qdrant/` |
+| Marketplace search MCP (Node)         | sibling repo `../MyClawBot` (`dist/http.js`, search tools only) → `marketplace-mcp.service`, `127.0.0.1:8083/mcp`; keys + home postcode in MyClawBot's gitignored `.env` |
 | Chat frontend (Open WebUI, Docker)    | remote `~/openwebui/` (compose + gitignored `.env`); UI at `http://192.168.1.22:3000`; config in `deploy/openwebui/`                               |
 
 ## Operating the server
@@ -100,8 +102,8 @@ servers survive. `make test-install` unit-tests the install scripts without inst
 Scripts live in `deploy/install/`.
 
 **Install the server (weebeastie):** `make install-server` — `build-llama` (CUDA arch auto-detected)
-→ `fetch-model` (the ~16 GiB pull, made explicit) → `build-rag` (`cargo install --locked` into
-`~/.cargo/bin/rag-mcp`) → `deploy-units` (render the unit templates, `systemd-analyze verify` them,
+→ `fetch-model` (the ~16 GiB pull, made explicit) → `build-rag` (`cargo install --locked` from `../MyClawBot/rag` into
+`~/.cargo/bin/rag-mcp`) → `build-marketplace` (`npm ci` + `tsc` in `../MyClawBot`) → `deploy-units` (render the unit templates, `systemd-analyze verify` them,
 install, `daemon-reload`). Every tier is separately runnable and skips when its work is done.
 
 ⚠️ **A deploy is inert, on purpose.** `install-server` never restarts a live service — it reports
@@ -158,9 +160,10 @@ docker compose pull && docker compose up -d   # update after bumping the pinned 
   Global (stdlib only; name/description from the file's frontmatter). Under the hood:
   `/api/v1/functions/create` or `/id/<id>/update`, then `/id/<id>/toggle` and `/toggle/global`,
   which **flip** the stored value (the script reads state first). Auth = `OPENWEBUI_API_KEY`
-  (an **admin** key) in the repo's `deploy/openwebui/.env`. Live ids: `deepseek_search`,
-  `query_router` (from `ep_rag_router_filter.py`; live copy differs only cosmetically, and a
-  reinstall would rename it "EP RAG Router" from the file's title).
+  (an **admin** key) in the repo's `deploy/openwebui/.env`. Live id: `deepseek_search`
+  only. The EP RAG router filter (`query_router`) was deleted on 2026-11-27: it was global with no
+  switch, so it ran on every turn of every model, presets included (EP text could reach OpenAI via
+  the Interior Designer). If EP Q&A returns to the chat, make it a preset, not a global filter.
 - ⚠️ **The two `.env` files are different, never copy one over the other.** `~/openwebui/.env`
   (deployed) holds `WEBUI_SECRET_KEY`; the repo's `deploy/openwebui/.env` holds
   `OPENWEBUI_API_KEY` and lacks the secret key. Both carry `EXA_API_KEY` + `DEEPSEEK_API_KEY`.
@@ -171,6 +174,13 @@ docker compose pull && docker compose up -d   # update after bumping the pinned 
   `make test-openwebui`. Sources in `deploy/openwebui/{skills,tools,models}/`. Design:
   `docs/plans/2026-11-16-interior-designer-openwebui-design.md`. **Global image generation stays
   off** on purpose — the tool doesn't need it, so Qwen chats get no image switch.
+- **Marketplace** (2026-11-27) — a model-menu preset for the `household` group (admin + spouse,
+  **not** guest): local Qwen, `function_calling: native`, tool server `server:mcp:marketplace` →
+  `marketplace-mcp.service` (MyClawBot's `search_ebay` + `search_2dehands`, nothing that changes a
+  listing — Open WebUI has no approval step). Install/update: `make install-marketplace` (group
+  members from `HOUSEHOLD_MEMBERS` in `deploy/openwebui/.env`). Restart only this unit with
+  `UNITS=marketplace-mcp make restart-server` — the bare target also bounces llama-server. Design:
+  `docs/plans/2026-11-27-marketplace-search-openwebui-design.md`.
 - **Per-user memory** is on; separate accounts ⇒ separate memories (agentic memory is
   model-dependent and may be flaky on Qwen; manual memory is reliable).
 - ⚠️ **ConfigVar caveat:** the compose env only *seeds first boot*. After that the `open-webui`
@@ -214,6 +224,32 @@ docker compose pull && docker compose up -d   # update after bumping the pinned 
   (`content` stays empty for tool-using turns). The image `url` must be the **bare file id** — a
   `/api/v1/files/<id>/content` path is not resolved and reaches OpenAI as a dead URL.
 
+- **Open WebUI's MCP client (v0.10.2) is Streamable HTTP only** — no stdio, so a stdio MCP server
+  needs an HTTP entry point (MyClawBot got `dist/http.js`). It opens a **new MCP session every chat
+  turn**, so servers can be stateless. The model sees tools as `<server_id>_<tool>`
+  (`marketplace_search_ebay`). A connection's `config.access_grants` gates it; **empty = admin-only**.
+  `config.function_name_filter_list` is a per-connection tool allow-list.
+- **A preset's `toolIds` are applied by the browser, not the backend** (`Chat.svelte` pre-selects
+  them). An API test must send `tool_ids: ["server:mcp:<id>"]` itself, or the model gets no tools.
+  And a preset created over the API answers `Model not found` on `/api/chat/completions` until
+  something calls `/api/models` (the model cache refreshes there).
+- **eBay's Browse API takes an application token** (client credentials) — no seller login. MyClawBot's
+  `search_ebay` uses one, so searches are not tied to the seller account (verified 2026-11-27).
+- **Tool results are prefill.** 2dehands at 30 ads ≈ 5.2k tokens ≈ 60 s before Qwen writes a word;
+  hence MyClawBot's defaults of 10 and the HTTP server's hard cap of 20 results per call.
+- **The live units run from THIS checkout** (`~/CloudStation/LLMs/local-harness` + sibling
+  `~/CloudStation/LLMs/MyClawBot`) since 2026-11-27; the separate `~/local-harness` deploy clone was
+  retired. `make deploy-units` renders paths from whichever clone runs it, so deploy from here. It
+  is Synology-synced, so a laptop-side edit or `make build` lands in the live paths — and takes
+  effect at the next restart of that unit.
+- **`deploy-units` also runs `docker compose up` on `deploy/{qdrant,openwebui}`**, and those share
+  project names with the live stacks in `~/qdrant` and `~/openwebui`. Qdrant is a no-op (identical
+  compose). Open WebUI **refuses** — this checkout's `deploy/openwebui/.env` has no
+  `WEBUI_SECRET_KEY` and the compose file requires it (`${WEBUI_SECRET_KEY:?}`) — which is what keeps
+  the live chat stack untouched. Do not "fix" that warning by adding the key here; the deployed
+  `~/openwebui/.env` is the authoritative one.
+- **`sudo` cannot prompt from Claude Code's `!` prefix** (no TTY): `make deploy-units` /
+  `restart-server` must be run from a real terminal.
 - **`rag-mcp` reads `data/route_tree.json` AND `data/manifest.jsonl` before it binds a port,**
   relative to its `WorkingDirectory`. Only the route tree used to be tracked, so when the
   2026-09-03 deploy moved `WorkingDirectory` from the hand-assembled `~/ep-rag-mcp/` to the
@@ -331,7 +367,8 @@ Running list of follow-ups (check off as done; newest at the bottom).
     - **No `ip_forward`, no MASQUERADE.** Most WireGuard guides add them; they're for gateway
       use. `AllowedIPs = 10.10.0.1/32` terminates at the interface — blast radius stays one host.
 - [~] **RAG(s)** — EP-committee RAG, maximal-Rust. Full design + status:
-  `docs/plans/2026-07-10-ep-committee-rag-design.md`. Code: `rag/` (cargo workspace, `rag/Makefile`).
+  `docs/plans/2026-07-10-ep-committee-rag-design.md`. Code: `../MyClawBot/rag/` (cargo workspace + its `Makefile`; moved from this repo's `rag/` on
+  2026-11-27 — `rag/…` paths below are relative to MyClawBot).
   - **Goal:** grounded, cited Q&A over EMPL/REGI/IMCO EP committee PDFs (for spouse's MEP
     office) + a diagnostic rig for the RAG-debugging interview (Beat 3 / two drills).
   - **Stack:** Qdrant v1.18 (`deploy/qdrant/`, telemetry off) · BGE-small embeddings ·
@@ -389,7 +426,8 @@ Running list of follow-ups (check off as done; newest at the bottom).
     - **Drill-2 substrate located:** `EMPL-PR-612058:1 ~ IMCO-PR-773060:1` at **cosine 1.000** —
       byte-identical draft-report preamble across two committees.
   - **[x] Deployed (2026-09-03):** `rag-mcp.service` is live on weebeastie, `enabled`, serving
-    `:8082` from `~/.cargo/bin/rag-mcp` with `WorkingDirectory=~/local-harness/rag`. Installed by
+    `:8082` from `~/.cargo/bin/rag-mcp` with `WorkingDirectory=~/local-harness/rag` (moved to this
+    checkout's `rag/` on 2026-11-27, then to `../MyClawBot/rag` the same day). Installed by
     `make install-server` and cut over deliberately: the POC unit `ep-rag-mcp.service` (ExecStart
     in a flat hand-copied directory) was `disable --now`d first, because both bind the same port.
     `/route` answers with cited context and the startup contract check passes. The rest of Phase 4
@@ -405,7 +443,7 @@ Running list of follow-ups (check off as done; newest at the bottom).
     the router that closes this: `/route` tree-classifies each turn before retrieving, and the
     same service exposes retrieval as an MCP tool an agent calls only when it needs it — the
     design's "tool-calling later" evolution, arrived at.
-  - **Run:** `cd rag && make pipeline` (qdrant-up → fetch → ingest → index) · `make parity` ·
+  - **Run:** `cd ../MyClawBot/rag && make pipeline` (qdrant-up → fetch → ingest → index) · `make parity` ·
     `make serve-mcp` (rag-mcp: MCP tool + `/retrieve` + `/route` on `:8082`) · drills/notebook in Emacs
     (`llms_kernel`) or `uv run --project drills python drills/…`.
   - [ ] org documents (my knowledge db) — later, same pipeline.
@@ -544,6 +582,17 @@ Running list of follow-ups (check off as done; newest at the bottom).
   - [ ] Decide on `bypass_web_loader` (stops the home-IP fetches, but Exa snippets are thinner).
   - [ ] Revoke `OPENWEBUI_API_KEY` if an admin key at rest isn't wanted.
   - [ ] Check whether pyodide code can reach the network from the browser.
+- [~] **Marketplace search** (2026-11-27) — Open WebUI preset + MyClawBot search-only MCP. Built,
+  unit-tested (MyClawBot 22, install 98, openwebui 15), `marketplace-mcp.service` live + enabled,
+  smoke-tested end to end through Open WebUI ("used Gazelle Cabby, €1000" → both tools in one turn,
+  5 real listings with links, eBay accessories correctly set aside; 90 s, 3.2k prompt tokens).
+  See *Operating the chat frontend*.
+  - [x] Unit installed from this checkout; `rag-mcp` moved here too (2026-11-27).
+  - [x] `~/local-harness`, the retired deploy clone, deleted (2026-11-27).
+  - [x] `rag-mcp` redeployed from `../MyClawBot/rag` (2026-11-27): `/route` grounds, MCP answers.
+  - [x] `TWEEDEHANDS_HOME_POSTCODE` set in MyClawBot's `.env`; 2dehands results carry distances (2026-11-27).
+  - [ ] Verify in the browser as the spouse's account: menu shows Marketplace, tool chip pre-selected.
+  - [ ] More marketplaces (each is one more tool in MyClawBot's `search.ts`); saved searches/alerts.
 - [~] **Interior Designer** (2026-11-16) — installed and smoke-tested over the API (photo →
   render → follow-up edit of the render). See *Operating the chat frontend*.
   - [ ] **Set a monthly spend limit** on the OpenAI project (the only hard cost cap).
