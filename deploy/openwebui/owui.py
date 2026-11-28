@@ -9,6 +9,7 @@ import urllib.request
 from pathlib import Path
 
 ENV_FILE = Path(__file__).with_name(".env")
+LLAMA_MODELS_URL = "http://localhost:8080/v1/models"
 
 
 def setting(name: str) -> str:
@@ -60,3 +61,10 @@ def upsert(kind: str, item_id: str, form: dict, get_path: str, update_path: str)
     path = update_path if exists else f"/api/v1/{kind}/create"
     ok(*call("POST", path, form), f"{kind} {item_id}")
     print(f"{'updated' if exists else 'created'} {kind[:-1]} {item_id}")
+
+
+def local_model_id() -> str:
+    """The id llama-server reports, which Open WebUI uses as the model id. Looked up rather than
+    stored: it is the GGUF path, and its snapshot hash changes with every model update."""
+    with urllib.request.urlopen(LLAMA_MODELS_URL, timeout=10) as response:
+        return json.load(response)["data"][0]["id"]

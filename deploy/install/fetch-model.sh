@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deploy/install/fetch-model.sh — make the ~16 GiB GGUF pull an explicit step.
+# deploy/install/fetch-model.sh — make the ~17 GiB GGUF pull an explicit step.
 #
 # Today it happens implicitly on the first `llama-server` start via -hf, so the
 # first service start silently takes as long as a download and looks like a hang.
@@ -9,13 +9,13 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
-MODEL="${MODEL:-unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:IQ4_XS}"
+MODEL="${MODEL:-unsloth/Qwen3.6-35B-A3B-MTP-GGUF:UD-IQ4_XS}"
 LLAMA_CACHE="${LLAMA_CACHE:-$HOME/models}"
-LLAMA_DIR="${LLAMA_DIR:-$HOME/Programs/llama.cpp}"
+LLAMA_DIR="${LLAMA_DIR:-$HOME/Programs/llama.cpp-2611}"
 
 # hf_cache_key lives in lib.sh: deploy-units.sh needs the same mapping to find
 # the GGUF it writes into the llama-server unit.
-# FITNESS, not existence. An interrupted 16 GiB fetch creates this directory
+# FITNESS, not existence. An interrupted ~17 GiB fetch creates this directory
 # immediately and leaves partial blobs behind; a bare [ -d ] then skips forever and
 # llama-server fails to load a truncated GGUF. Same defect class as the 0-byte
 # notes.txt found in Task 4, on the artifact where interruption is likeliest.
@@ -49,7 +49,7 @@ main() {
   local cli="$LLAMA_DIR/build/bin/llama-cli"
   [ -x "$cli" ] || die "$cli not found — run 'make build-llama' first."
 
-  log "pulling $MODEL into $LLAMA_CACHE (~16 GiB, resumable)"
+  log "pulling $MODEL into $LLAMA_CACHE (~17 GiB, resumable)"
   "$cli" -hf "$MODEL" -n 0 --no-warmup >/dev/null
 
   model_present "$dir" || die "fetch finished but $dir still has no usable .gguf — check the download."

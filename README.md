@@ -4,14 +4,16 @@ A self-hosted agentic coding setup: an open-weights coding model served locally 
 **llama.cpp**, driven by the **Qwen-Code** CLI over an SSH tunnel. Motivation is
 security / self-sovereignty — nothing leaves the local network.
 
-**Current best on this box:** `Qwen3-Coder-30B-A3B-Instruct` **IQ4_XS** → `tg@16k` ≈ 8.8 t/s,
-VRAM ≈ 2.8 GB on a **GTX 1050 Ti (4 GB) + i9-10850K**. How that was tuned:
-`docs/autoperf-reports/`; design + rationale: `docs/plans/`.
+**Current model on this box (since 2026-11-28):** `Qwen3.6-35B-A3B` **UD-IQ4_XS**, a generalist
+MoE (3B active), because the LAN chat (§*LAN chat frontend*) now gets more use than coding.
+`tg@16k` ≈ 12.6 t/s, 16–18 t/s in chat with MTP self-speculation, VRAM ≈ 3.9 GB on a
+**GTX 1050 Ti (4 GB) + i9-10850K**. Until then it was `Qwen3-Coder-30B-A3B-Instruct` IQ4_XS
+(`tg@16k` ≈ 8.8), tuned in `docs/autoperf-reports/`; design + rationale: `docs/plans/`.
 
 ```
 client machine (laptop)                    server machine (e.g. weebeastie, 192.168.1.22)
   Qwen-Code CLI ──ssh tunnel──▶ localhost:8080 ──▶ llama-server (llama.cpp, CUDA)
-  your local git repos                              Qwen3-Coder-30B-A3B GGUF (IQ4_XS)
+  your local git repos                              Qwen3.6-35B-A3B GGUF (UD-IQ4_XS)
 ```
 
 | machine    | role                                                                  |
@@ -52,7 +54,8 @@ Auto-detects the GPU's compute capability from `nvidia-smi` and passes it as
 `CMAKE_CUDA_ARCHITECTURES` (6.1 Pascal → `61`, 7.5 Turing, 8.6 Ampere, 8.9 Ada, 9.0 Hopper).
 That value is the single most likely thing to get wrong on a new box, and it fails *after* a
 20-minute compile — override with `CUDA_ARCH=` only if the detection is wrong. `FORCE=1`
-rebuilds an existing tree; `LLAMA_DIR=` moves it off `~/Programs/llama.cpp`.
+rebuilds an existing tree; `LLAMA_DIR=` moves it off the default `~/Programs/llama.cpp-2611`
+(a newer clone that Qwen3.6 needs; the older `~/Programs/llama.cpp` serves the coder).
 
 The build itself is `-DGGML_CUDA=ON -DGGML_CUDA_FA_ALL_QUANTS=ON -DLLAMA_CURL=ON` —
 flash-attention for quantized KV, and `-hf` model pulls. ~15–25 min.
@@ -81,13 +84,14 @@ export LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64:$LD_LIBRARY_PATH
 ## 2. [server] Launch the model server (winning config)
 
 ```bash
-make fetch-model        # ~16 GiB into $LLAMA_CACHE; skipped when already there
+make fetch-model        # ~17 GiB into $LLAMA_CACHE; skipped when already there
 ```
 
 Making the pull its own step is the point: it used to happen implicitly on the first
 `llama-server` start via `-hf`, so a first boot silently took as long as a download and looked
-like a hang. **IQ4_XS** is the quality-gated throughput winner here (Q4_K_M also works, ~5 %
-slower); `MODEL=` overrides, `LLAMA_CACHE=` moves the cache off `~/models`.
+like a hang. The default is `unsloth/Qwen3.6-35B-A3B-MTP-GGUF:UD-IQ4_XS`; `MODEL=` overrides
+(the coder was `unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:IQ4_XS`), `LLAMA_CACHE=` moves the
+cache off `~/models`.
 
 In production the server runs under systemd (§2a). Launch it by hand only for benchmarking —
 stop the unit first, or the two contend for `:8080`:
@@ -95,17 +99,20 @@ stop the unit first, or the two contend for `:8080`:
 ```bash
 sudo systemctl stop llama-server
 export LLAMA_CACHE=$HOME/models
-nohup ~/Programs/llama.cpp/build/bin/llama-server \
-  -hf unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:IQ4_XS \
+nohup ~/Programs/llama.cpp-2611/build/bin/llama-server \
+  -hf unsloth/Qwen3.6-35B-A3B-MTP-GGUF:UD-IQ4_XS \
   --host 127.0.0.1 --port 8080 \
   --threads 10 --parallel 1 --ctx-size 32768 \
   --n-gpu-layers 99 --cpu-moe \
   -fa on --cache-type-k q8_0 --cache-type-v q8_0 \
-  --no-mmap --jinja \
+  --load-mode none --jinja \
+  --spec-type draft-mtp --spec-draft-n-max 2 \
+  --chat-template-kwargs '{"enable_thinking":false}' \
+  --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --presence-penalty 1.5 \
   > ~/llama-server.log 2>&1 &
 
-tail -f ~/llama-server.log      # wait for "listening on http://127.0.0.1:8080" (~17 s)
-nvidia-smi --query-gpu=memory.used,memory.total --format=csv   # expect < 3900 MiB
+tail -f ~/llama-server.log      # wait for "listening on http://127.0.0.1:8080" (~25 s)
+nvidia-smi --query-gpu=memory.used,memory.total --format=csv   # expect ~3900 MiB
 ```
 
 What the flags do (why → *Why these choices*):
@@ -114,9 +121,12 @@ What the flags do (why → *Why these choices*):
 |---|---|
 | `--parallel 1` | **essential** — one warm KV slot; else every agent turn re-prefills the ~16k prompt |
 | `-ngl 99 --cpu-moe` | attention/KV/router on the GPU; expert FFNs stay in RAM (won't fit 4 GB) |
-| `-fa on` + `-ctk/-ctv q8_0` | flash-attn + quantized KV so 32k context fits in ~2.8 GB VRAM |
+| `-fa on` + `-ctk/-ctv q8_0` | flash-attn + quantized KV so 32k context fits in VRAM (~3.4 GB; ~3.9 GB with MTP) |
 | `--ctx-size 32768` | must stay **> 16k** for the Qwen-Code system prompt |
-| `--no-mmap` | load weights into RAM up front (avoids paging stalls) |
+| `--load-mode none` | load weights into RAM up front (avoids paging stalls); was `--no-mmap` before this build |
+| `--spec-type draft-mtp --spec-draft-n-max 2` | MTP self-speculation from the model's own head: +20–35 % gen |
+| `--chat-template-kwargs '{"enable_thinking":false}'` | thinking off by default (minutes per answer otherwise); Open WebUI's Thinking switch turns it on per chat |
+| `--temp 0.7 … --presence-penalty 1.5` | the model card's non-thinking sampling |
 | `--jinja` | chat template required for Qwen-Code tool-calling |
 | `--threads 10` | = physical cores (generation is memory-bandwidth-bound) |
 
@@ -130,11 +140,13 @@ curl -s http://127.0.0.1:8080/v1/chat/completions -H "Content-Type: application/
 
 ## 2a. [server] Run it as a systemd service (survives reboots)
 
-In production both services run **system-level** so they auto-start on boot and restart on
-crash: `llama-server` and `rag-mcp` (§*EP-Committee RAG*).
+In production the services run **system-level** so they auto-start on boot and restart on
+crash: `llama-server` and `marketplace-mcp` (§*Marketplace search model*). `rag-mcp`
+(§*EP-Committee RAG*) is opt-in since 2026-11-28: `make build-rag && UNITS=rag-mcp make
+deploy-units`, which also brings up its Qdrant stack.
 
 ```bash
-make install-server     # build-llama + fetch-model + build-rag + deploy-units
+make install-server     # build-llama + fetch-model + build-marketplace + deploy-units
 make restart-server     # the only step that takes downtime — never implicit
 ```
 
@@ -147,7 +159,7 @@ backing up any differing live file as `*.service.bak-<ts>`. Every tier is separa
 **A deploy is inert.** Writing a unit file changes nothing until a restart, so `install-server`
 installs, `daemon-reload`s and *reports* what changed — it never bounces a live service. Taking
 the downtime is `make restart-server`, which drops the warm KV cache (the next agent turn
-re-prefills the ~16k prompt, ~190 s). Preview a run that touches nothing with `DRY_RUN=1`:
+re-prefills the ~16k prompt, roughly 2 min on Qwen3.6; it was ~190 s on the coder). Preview a run that touches nothing with `DRY_RUN=1`:
 
 ```bash
 DRY_RUN=1 make deploy-units
@@ -161,8 +173,6 @@ DRY_RUN=1 make deploy-units
 > `~/.cargo/bin` nor nvm is loaded — so `cargo` and `node` both look uninstalled when they are not.
 > The install scripts resolve cargo explicitly (`$CARGO` → `PATH` → `~/.cargo/bin/cargo`) and source
 > nvm before using node; anything else you run over `ssh` needs `bash -lc`.
-
-**Check if it's running** (no sudo):
 
 **Check if it's running** (no sudo):
 
@@ -246,11 +256,11 @@ into an existing `~/.qwen/settings.json` rather than overwriting it, so anything
 (extra MCP servers, permissions) survives; a `.bak-<timestamp>` is written only when the merge
 actually changes something. The three steps it performs, if you would rather do them by hand:
 
-| step | guard |
-|---|---|
-| `npm install -g @qwen-code/qwen-code` | skipped when `qwen --version` succeeds |
+| step                                                                                        | guard                                             |
+|---------------------------------------------------------------------------------------------|---------------------------------------------------|
+| `npm install -g @qwen-code/qwen-code`                                                       | skipped when `qwen --version` succeeds            |
 | deploy `deploy/qwen/settings.json` — the `ep-rag` MCP server, telemetry and usage stats off | skipped when the merged result is already current |
-| seed `~/qwen-scratch/notes.txt` with the artichoke fixture | skipped when the fixture is already there |
+| seed `~/qwen-scratch/notes.txt` with the artichoke fixture                                  | skipped when the fixture is already there         |
 
 `make test-install` unit-tests the install scripts without installing anything.
 
@@ -260,7 +270,7 @@ Then point the CLI at the tunnelled server and verify the whole loop:
 cd ~/qwen-scratch
 export OPENAI_BASE_URL="http://localhost:8080/v1"
 export OPENAI_API_KEY="dummy"           # llama-server has no key; any value works
-export OPENAI_MODEL="unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:IQ4_XS"   # match /v1/models
+export OPENAI_MODEL="unsloth/Qwen3.6-35B-A3B-MTP-GGUF:UD-IQ4_XS"   # llama-server serves one model; any name works
 
 qwen -p "Use your tools to read notes.txt and tell me the secret word."  # expect: artichoke
 ```
@@ -291,16 +301,19 @@ Baselines on this box: reasoning **1.00/5**, agent-pack **5/5**. Keep a config o
 - **`--parallel 1` is non-negotiable.** Qwen-Code sends a ~16k-token system+tools prompt each
   session. One warm slot prefills it once (`sim ~0.997`) and reuses it across turns *and* new
   sessions; multiple slots re-prefill the whole 16k on every turn (~3 min to first token).
-- **GPU offload of attention/KV wins at depth.** At 16k context gen is ~3 t/s CPU-only vs
+- **GPU offload of attention/KV wins at depth.** On the coder at 16k context gen was ~3 t/s CPU-only vs
   ~8.8 t/s with attention/KV on the GPU — the depth bottleneck is attention-over-KV, which the
   GPU accelerates. (At ~0 context CPU *looks* faster — misleading; always measure at 16k depth.)
 - **Experts don't fit a 4 GB GPU** → `--cpu-moe` keeps them in RAM. Naively offloading experts
   (`--n-cpu-moe N<48`) causes per-token CPU↔GPU PCIe ping-pong and gives **no** net speedup.
-- **IQ4_XS is the one throughput win**: +5 % `tg@16k` over Q4_K_M at identical coding quality
+- **IQ4_XS was the coder's one throughput win**: +5 % `tg@16k` over Q4_K_M at identical coding quality
   (agent-pack 5/5). gen ∝ 1/expert-bytes, so a smaller quant ≈ linearly faster generation.
 - **What did NOT help** (all measured at 16k depth): KV-cache quant (q4_0), expert offload,
-  thread count, and speculative decoding (a general 0.6B draft — MoE routing gives weak
-  batch-amortization). The ceiling is the per-token CPU expert read over ~45 GB/s RAM.
+  thread count, and draft-model speculation (a general 0.6B draft — MoE routing gives weak
+  batch-amortization). The ceiling is the per-token CPU expert read, at only ~13–14 GB/s
+  effective on this box.
+- **MTP self-speculation does help** (Qwen3.6): +20–35 % gen with 2 drafts at 62–89 %
+  acceptance, since the drafts come from the model's own prediction head.
 - **`qwen --yolo`** is required for headless *file-editing* agents (write/edit tools are
   approval-blocked with no TTY → the model loops); read-only tools work without it. `--yolo`
   auto-executes unsandboxed — sandbox it for untrusted work.
@@ -321,8 +334,9 @@ The config assumes a **small GPU that can't hold the model + a fast CPU/RAM**. R
 - **No GPU:** remove `-ngl / --cpu-moe / -fa / -ctk / -ctv`; expect much slower gen at depth.
 
 Also: set `CMAKE_CUDA_ARCHITECTURES` for your GPU (step 1); re-pick the quant with the quality
-gate (step 5); keep the model a **Qwen3-Coder MoE** (Qwen-Code is tuned for it). RAM must hold
-the model + KV cache (~20 GB for IQ4_XS).
+gate (step 5). For coding only, a **Qwen3-Coder MoE** is the natural pick (Qwen-Code is tuned
+for it); for a chat plus coding, a generalist MoE like Qwen3.6-35B-A3B (the coding gate hasn't
+been re-run on it yet). RAM must hold the model + KV cache (~21 GB for Qwen3.6 UD-IQ4_XS).
 
 # LAN chat frontend (Open WebUI) — 2026-07-08
 
@@ -415,10 +429,10 @@ A **preset** is an Open WebUI model entry that wraps a base model with its own s
 skills, pre-selected tools, capability switches and access grants. The plain models in the menu
 have no such settings, so they get every default. As found in the live database:
 
-|                                                   | Qwen3-Coder (plain)            | gpt-5.6-sol (plain)    | Interior Designer | Marketplace              |
+|                                                   | Qwen3.6 (plain)                | gpt-5.6-sol (plain)    | Interior Designer | Marketplace              |
 |---------------------------------------------------|--------------------------------|------------------------|-------------------|--------------------------|
 | Base model                                        | local llama-server             | OpenAI, 2nd connection | `gpt-5.6-sol`     | local Qwen               |
-| Database entry                                    | access grants only             | none                   | full preset       | full preset              |
+| Database entry                                    | grants + Thinking switch       | none                   | full preset       | full preset              |
 | System prompt                                     | none                           | none                   | yes               | yes                      |
 | Skill                                             | none                           | none                   | `interior-design` | none                     |
 | Tools pre-selected                                | none                           | none                   | `render_design`   | `server:mcp:marketplace` |
@@ -426,6 +440,7 @@ have no such settings, so they get every default. As found in the live database:
 | Built-in tools (chat search, notes, memory tools) | **on**                         | **on**                 | off               | off                      |
 | Memory                                            | **allowed**                    | **allowed**            | off               | off                      |
 | Web Search / Code Interpreter switches            | on                             | on                     | off               | off                      |
+| Thinking switch                                   | yes, off by default            | none                   | yes, **on** (`high`) | yes, off by default   |
 | Image upload                                      | on (Qwen can't see images)     | on                     | on                | off                      |
 | Visible to                                        | 3 accounts, granted one by one | admin only             | everyone          | `household` group        |
 
@@ -438,6 +453,11 @@ have no such settings, so they get every default. As found in the live database:
   RAG router filter was the other one, and ran on every turn with no switch, so EP document text
   could reach OpenAI from an Interior Designer chat. It was removed on 2026-11-27 (unused, and it
   added latency to every turn). If EP Q&A comes back to the chat, it should be its own preset.
+- **The Thinking switch** (added 2026-11-28) is a per-chat toggle filter attached per model, not
+  global. On local Qwen it turns the model's thinking on (much better on hard questions, but
+  minutes per turn). On the Interior Designer it sets OpenAI's `reasoning.effort` (`high`); sol
+  already reasons a fair amount by default, so "off" there still reasons. Installed by
+  `make install-thinking`, which must be re-run after a model swap.
 - *Arena Model* also appears in the model list: it is Open WebUI's built-in model comparison,
   not a preset.
 
@@ -445,7 +465,7 @@ have no such settings, so they get every default. As found in the live database:
 
 > **Moved 2026-11-27:** the `rag/` workspace now lives in the sibling repo
 > **MyClawBot** (`../MyClawBot/rag`), beside the marketplace server. This repo still deploys
-> `rag-mcp` (`make build-rag`, `deploy/rag-mcp.service`) and Qdrant (`deploy/qdrant/`). Paths below
+> `rag-mcp` (`make build-rag`, `deploy/rag-mcp.service`; opt-in, not deployed since 2026-11-28) and Qdrant (`deploy/qdrant/`). Paths below
 > that start with `rag/` are relative to MyClawBot.
 
 A grounded, cited Q&A assistant over EMPL/REGI/IMCO committee PDFs. 
@@ -493,8 +513,10 @@ Stop later: `pkill -f "ssh -fN -L 16333"`.
   crate and its unit file are deleted — recoverable from git, and the plan that produced it stays
   in `docs/plans/` as the record.
 - **`/route` filter removed from Open WebUI (2026-11-27)** — nobody used it, and as a global filter
-  it called `rag-mcp` on every turn of every model. `rag-mcp` itself still runs (Qwen-Code uses its
-  MCP tool on `:8082`).
+  it called `rag-mcp` on every turn of every model.
+- **`rag-mcp` undeployed (2026-11-28)** — no client was using it (qwen-code had the MCP tool but
+  never called it). The code and the unit template stay; Qdrant is stopped with its volume kept.
+  The pattern is worth reusing with a corpus people ask about, e.g. design or woodworking articles.
 - **Next** — the two named debugging drills (embedding-mismatch, confidence-blind fusion) + eval
   harness.
 

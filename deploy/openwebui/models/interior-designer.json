@@ -18,6 +18,8 @@
     },
     "toolIds": ["render_design"],
     "skillIds": ["interior-design"],
+    "filterIds": ["thinking"],
+    "defaultFilterIds": ["thinking"],
     "suggestion_prompts": [
       {"content": "Here is a photo of my living room. Suggest a warm, calm redesign and show me what it would look like.", "title": ["Redesign my room", "from a photo"]},
       {"content": "I want a Japandi bedroom on a small budget. Ask me what you need to know, then show me a concept.", "title": ["A new style", "on a budget"]},

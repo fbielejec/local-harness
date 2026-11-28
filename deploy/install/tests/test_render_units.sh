@@ -35,7 +35,10 @@ assert_contains "$out2" "ExecStart=/home/filip/Programs/llama.cpp/build/bin/llam
 
 # The line continuations in ExecStart are what make this unit one command; a render
 # that ate them would produce a unit systemd parses as several broken directives.
-assert_eq "6" "$(printf '%s\n' "$out2" | grep -c ' \\$')" "llama-server keeps its 6 continuations"
+assert_eq "9" "$(printf '%s\n' "$out2" | grep -c ' \\$')" "llama-server keeps its 9 continuations"
+# Open WebUI's Thinking switch assumes the server default is thinking OFF.
+assert_contains "$out2" "--chat-template-kwargs '{\"enable_thinking\":false}'" \
+  "llama-server defaults to thinking off"
 
 export MYCLAWBOT_DIR=/home/filip/MyClawBot NODE_BIN=/home/filip/.nvm/versions/node/v26.8.1/bin/node
 out3="$(render "$_UNITS/marketplace-mcp.service")"

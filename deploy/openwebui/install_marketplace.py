@@ -18,7 +18,6 @@ Design: docs/plans/2026-11-27-marketplace-search-openwebui-design.md
 """
 import json
 import sys
-import urllib.request
 from pathlib import Path
 
 import owui
@@ -29,7 +28,6 @@ SERVER_ID = "marketplace"
 MCP_URL = "http://localhost:8083/mcp"
 # The server registers nothing else; this repeats the allow-list on Open WebUI's side.
 SEARCH_TOOLS = ["search_ebay", "search_2dehands"]
-LLAMA_MODELS_URL = "http://localhost:8080/v1/models"
 
 
 def group_read(group_id: str) -> list[dict]:
@@ -96,17 +94,10 @@ def ensure_tool_server(group_id: str) -> None:
     print(f"tool server {SERVER_ID} → {MCP_URL} allows {', '.join(SEARCH_TOOLS)}")
 
 
-def local_model_id() -> str:
-    """The id llama-server reports, which Open WebUI uses as the model id. Looked up rather than
-    stored: it is the GGUF path, and its snapshot hash changes with every model update."""
-    with urllib.request.urlopen(LLAMA_MODELS_URL, timeout=10) as response:
-        return json.load(response)["data"][0]["id"]
-
-
 def install_model(group_id: str) -> None:
     form = {
         **json.loads((HERE / "models/marketplace.json").read_text()),
-        "base_model_id": local_model_id(),
+        "base_model_id": owui.local_model_id(),
         "is_active": True,
         "access_grants": group_read(group_id),
     }

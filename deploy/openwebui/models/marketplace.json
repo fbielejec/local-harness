@@ -16,6 +16,7 @@
       "status_updates": true
     },
     "toolIds": ["server:mcp:marketplace"],
+    "filterIds": ["thinking"],
     "suggestion_prompts": [
       {"content": "Find a second-hand Bosch cordless drill under €80 near home.", "title": ["Second-hand", "near home"]},
       {"content": "Compare prices for a Trotec TTK 75 E dehumidifier on 2dehands and eBay.", "title": ["Compare prices", "for one model"]},

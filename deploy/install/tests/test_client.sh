@@ -29,8 +29,8 @@ assert_eq "Bash(mkdir *)" "$(jq -r '.permissions.allow[0]' "$_sandbox/.qwen/sett
   "merge keeps a user-only key"
 assert_eq "false" "$(jq -r '.telemetry.enabled' "$_sandbox/.qwen/settings.json")" \
   "merge lets the asset win a conflict"
-assert_eq "http://localhost:8082/mcp" "$(jq -r '.mcpServers["ep-rag"].httpUrl' "$_sandbox/.qwen/settings.json")" \
-  "merge adds the ep-rag server"
+assert_eq "false" "$(jq -r '.privacy.usageStatisticsEnabled' "$_sandbox/.qwen/settings.json")" \
+  "merge adds an asset-only key"
 assert_eq "1" "$(ls "$_sandbox/.qwen"/settings.json.bak-* 2>/dev/null | wc -l)" \
   "changed merge leaves exactly one backup"
 

@@ -10,20 +10,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 REPO="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-UNITS="${UNITS:-llama-server rag-mcp marketplace-mcp}"
+# rag-mcp is opt-in since 2026-11-28 (kept in the repo, not deployed: the EP corpus saw no use).
+# Deploy it with UNITS=rag-mcp, which also brings up its Qdrant stack.
+UNITS="${UNITS:-llama-server marketplace-mcp}"
 SYSTEMD_DIR="${SYSTEMD_DIR:-/etc/systemd/system}"
 SUDO="${SUDO-sudo}"
-MODEL="${MODEL:-unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:IQ4_XS}"
-
-# Units this deploy REPLACES, as `new:old` pairs. The live box still runs
-# ep-rag-mcp.service (the POC unit, ExecStart in a flat hand-copied directory);
-# the repo renamed it to rag-mcp on 2026-09-03 because `ep-` now means
-# corpus-specific. Both bind 127.0.0.1:8082, so they must never both be enabled —
-# `enable` alone would not start the new one now, but a reboot would start both.
-# Delete this table once the cutover is done and ~/ep-rag-mcp/ is gone — or
-# retire the guard for one run with SUPERSEDES= (a bare `-` default, not `:-`,
-# so an empty value means "no supersessions" rather than "give me the default").
-SUPERSEDES="${SUPERSEDES-rag-mcp:ep-rag-mcp}"
+MODEL="${MODEL:-unsloth/Qwen3.6-35B-A3B-MTP-GGUF:UD-IQ4_XS}"
 
 # rag-mcp resolves data/route_tree.json and data/manifest.jsonl RELATIVE to its
 # WorkingDirectory, and loads both before it binds a port. systemd-analyze cannot
@@ -46,14 +38,6 @@ marketplace_dir_ok() { # dir
   [ -f "$d/.env" ] || { err "$d/.env is missing — copy .env.example and set the EBAY_* keys"; return 1; }
 }
 
-superseded_by() { # unit -> the legacy unit name it replaces, or nothing
-  local pair
-  for pair in $SUPERSEDES; do
-    [ "${pair%%:*}" = "$1" ] && { printf '%s\n' "${pair#*:}"; return 0; }
-  done
-  return 1
-}
-
 main() {
   set -euo pipefail
 
@@ -71,17 +55,17 @@ main() {
     export NODE_BIN
     ;;
   esac
-  export LLAMA_DIR="${LLAMA_DIR:-$HOME/Programs/llama.cpp}"
+  export LLAMA_DIR="${LLAMA_DIR:-$HOME/Programs/llama.cpp-2611}"
   # Resolved from the cache rather than hardcoded: the snapshot hash in the path
   # changes whenever the repo publishes a new revision, and a stale one makes
   # llama-server fail at start with a file-not-found that reads like a bad build.
   MODEL_PATH="${MODEL_PATH:-$(resolve_model_path "${LLAMA_CACHE:-$HOME/models}/$(hf_cache_key "$MODEL")" "${MODEL##*:}")}"
   export MODEL_PATH
 
-  log "rendering with USER_NAME=$USER_NAME RAG_WORKDIR=$RAG_WORKDIR"
-  log "  RAG_BIN=$RAG_BIN"
+  log "rendering with USER_NAME=$USER_NAME"
   log "  MODEL_PATH=$MODEL_PATH"
   log "  MYCLAWBOT_DIR=$MYCLAWBOT_DIR NODE_BIN=${NODE_BIN:-<not needed>}"
+  case " $UNITS " in *" rag-mcp "*) log "  RAG_WORKDIR=$RAG_WORKDIR RAG_BIN=$RAG_BIN" ;; esac
 
   # ── Phase 1: render and validate EVERY unit before writing ANY of them ──────
   # Not one render-then-write per unit. A die() midway through an interleaved loop
@@ -115,7 +99,7 @@ main() {
   if [ -z "${SKIP_VERIFY:-}" ] && command -v systemd-analyze >/dev/null 2>&1; then
     for u in $UNITS; do
       systemd-analyze verify "$staging/$u.service" \
-        || die "systemd-analyze rejected the rendered $u.service (nothing was installed). Most likely its ExecStart does not exist yet — run 'make build-llama build-rag build-marketplace' first, or re-run with SKIP_VERIFY=1."
+        || die "systemd-analyze rejected the rendered $u.service (nothing was installed). Most likely its ExecStart does not exist yet — run 'make build-llama build-marketplace' (plus build-rag for rag-mcp) first, or re-run with SKIP_VERIFY=1."
     done
     log "rendered units pass systemd-analyze verify"
   fi
@@ -146,21 +130,13 @@ main() {
     return 0
   fi
 
-  # ── Phase 3: one reload, then enable where it is safe to ───────────────────
+  # ── Phase 3: one reload, then enable ───────────────────────────────────────
   if [ -n "$changed" ]; then
     $SUDO systemctl daemon-reload
     log "unit files changed:$changed"
   fi
 
   for u in $UNITS; do
-    local old
-    if old="$(superseded_by "$u")" \
-       && systemctl list-unit-files "$old.service" >/dev/null 2>&1 \
-       && { systemctl is-enabled "$old" >/dev/null 2>&1 || systemctl is-active "$old" >/dev/null 2>&1; }; then
-      warn "NOT enabling $u: $old is still enabled/active and both bind the same port."
-      warn "  Cut over deliberately:  sudo systemctl disable --now $old && make restart-server"
-      continue
-    fi
     # Already-enabled is the common case on a re-run, and `enable` needs root —
     # so calling it unconditionally makes every no-sudo re-run print a warning
     # about work that does not need doing. Ask first.
@@ -179,13 +155,14 @@ main() {
   # The expected failure is concrete: deploy/openwebui/.env holds WEBUI_SECRET_KEY
   # and is gitignored, so it is absent on every machine but the one that made it —
   # which is exactly the second-machine case this repo keeps meeting.
-  local failed=""
+  local failed="" stacks="openwebui"
+  case " $UNITS " in *" rag-mcp "*) stacks="qdrant openwebui" ;; esac  # Qdrant serves only rag-mcp
   if command -v docker >/dev/null 2>&1; then
-    for stack in qdrant openwebui; do
+    for stack in $stacks; do
       docker compose -f "$REPO/deploy/$stack/docker-compose.yml" up -d || failed="$failed $stack"
     done
   else
-    warn "docker not found — skipping the qdrant and openwebui stacks"
+    warn "docker not found — skipping the compose stacks ($stacks)"
   fi
   if [ -n "$failed" ]; then
     warn "compose stack(s) did not come up:$failed"

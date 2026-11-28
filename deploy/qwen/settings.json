@@ -7,11 +7,5 @@
   },
   "telemetry": {
     "enabled": false
-  },
-  "mcpServers": {
-    "ep-rag": {
-      "httpUrl": "http://localhost:8082/mcp",
-      "description": "EP committee documents — grounded, cited retrieval (search_ep_committee_docs)."
-    }
   }
 }

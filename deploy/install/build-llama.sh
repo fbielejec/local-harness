@@ -7,7 +7,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
-LLAMA_DIR="${LLAMA_DIR:-$HOME/Programs/llama.cpp}"
+LLAMA_DIR="${LLAMA_DIR:-$HOME/Programs/llama.cpp-2611}"
 LLAMA_BIN="$LLAMA_DIR/build/bin/llama-server"
 
 # Clone-or-fetch, so a re-run cannot hard-fail on an existing directory.

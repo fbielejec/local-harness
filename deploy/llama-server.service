@@ -1,5 +1,5 @@
 [Unit]
-Description=llama.cpp server — Qwen3-Coder-30B-A3B IQ4_XS (local coding harness)
+Description=llama.cpp server — Qwen3.6-35B-A3B UD-IQ4_XS (chat + coding harness)
 After=network.target
 Wants=network.target
 
@@ -8,13 +8,20 @@ Type=simple
 User=@USER_NAME@
 Group=@GROUP_NAME@
 WorkingDirectory=@LLAMA_DIR@/build/bin
+# Thinking is OFF by default (chat-template kwarg); Open WebUI's per-chat Thinking switch turns it
+# on per request, because llama-server merges request kwargs over these key by key. The sampling
+# below is the model card's non-thinking set; the switch sends the thinking set with it.
+# MTP (--spec-type draft-mtp) uses the multi-token-prediction head inside the same GGUF.
 ExecStart=@LLAMA_DIR@/build/bin/llama-server \
   --model @MODEL_PATH@ \
   --host 127.0.0.1 --port 8080 \
   --threads 10 --parallel 1 --ctx-size 32768 \
   --n-gpu-layers 99 --cpu-moe \
   -fa on --cache-type-k q8_0 --cache-type-v q8_0 \
-  --no-mmap --jinja
+  --load-mode none --jinja \
+  --spec-type draft-mtp --spec-draft-n-max 2 \
+  --chat-template-kwargs '{"enable_thinking":false}' \
+  --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --presence-penalty 1.5
 Restart=always
 RestartSec=10
 TimeoutStartSec=300

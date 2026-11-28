@@ -1,5 +1,6 @@
 # Root Makefile — [client] laptop-side helpers for reaching weebeastie and
-# driving the harness. The RAG pipeline lives in ../MyClawBot/rag (its own Makefile); this repo deploys rag-mcp.
+# driving the harness. The RAG pipeline lives in ../MyClawBot/rag (its own Makefile); rag-mcp is
+# deployable from here but opt-in (`make build-rag && UNITS=rag-mcp make deploy-units`).
 
 # REMOTE defaults to the home LAN. `make away` re-points it at the WireGuard tunnel —
 # target-specific variables propagate to prerequisites in GNU Make, so every tunnel-*
@@ -8,7 +9,7 @@ REMOTE   ?= filip@192.168.1.22
 WG_PEER  := filip@10.10.0.1
 WG_ADDR  := 10.10.0.1
 WG_IFACE ?= wg0
-MODEL    ?= unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:IQ4_XS
+MODEL    ?= unsloth/Qwen3.6-35B-A3B-MTP-GGUF:UD-IQ4_XS
 
 .PHONY: help # Show help for each of the Makefile recipes
 help:
@@ -24,15 +25,15 @@ tunnel-qdrant:
 	ssh -fN -L 16333:127.0.0.1:6333 -L 16334:127.0.0.1:6334 $(REMOTE)
 	@echo "Qdrant → http://localhost:16333/dashboard  ·  gRPC localhost:16334"
 
-.PHONY: tunnel-mcp # [client] SSH-forward the remote rag-mcp to localhost:8082
+.PHONY: tunnel-mcp # [client] SSH-forward the remote rag-mcp to localhost:8082 (only when rag-mcp is deployed)
 tunnel-mcp:
 	ssh -fN -L 8082:127.0.0.1:8082 $(REMOTE)
 	@echo "rag-mcp → http://localhost:8082/route   (stop: make tunnel-stop  ·  or pkill -f 'ssh -fN -L 8082')"
 
-.PHONY: tunnels # [client] open both the llama-server and Qdrant SSH tunnels
+.PHONY: tunnels # [client] open the llama-server, Qdrant and rag-mcp SSH tunnels
 tunnels: tunnel-llama tunnel-qdrant tunnel-mcp
 
-.PHONY: tunnels-stop # [client] close the llama-server + Qdrant SSH tunnels
+.PHONY: tunnels-stop # [client] close the llama-server, Qdrant and rag-mcp SSH tunnels
 tunnels-stop:
 	@# [s]sh regex matches the real ssh process but not pkill's own recipe-shell argv.
 	@# Host deliberately omitted: matches whether the tunnel went over the LAN or WireGuard.
@@ -102,11 +103,11 @@ install-client:
 build-llama:
 	bash deploy/install/build-llama.sh
 
-.PHONY: fetch-model # [server] pull the GGUF into $LLAMA_CACHE (~16 GiB; skipped when present)
+.PHONY: fetch-model # [server] pull the GGUF into $LLAMA_CACHE (~17 GiB; skipped when present)
 fetch-model:
 	bash deploy/install/fetch-model.sh
 
-.PHONY: build-rag # [server] cargo install rag-mcp from ../MyClawBot/rag into ~/.cargo/bin (--locked)
+.PHONY: build-rag # [server] cargo install rag-mcp from ../MyClawBot/rag into ~/.cargo/bin (--locked; opt-in, not part of install-server)
 build-rag:
 	bash deploy/install/build-rag.sh
 
@@ -118,12 +119,12 @@ build-marketplace:
 deploy-units:
 	bash deploy/install/deploy-units.sh
 
-.PHONY: restart-server # [server] restart llama-server, rag-mcp, marketplace-mcp (drops the warm KV cache; UNITS=marketplace-mcp keeps it)
+.PHONY: restart-server # [server] restart llama-server + marketplace-mcp (drops the warm KV cache; UNITS=marketplace-mcp keeps it)
 restart-server:
 	bash deploy/install/restart-server.sh
 
-.PHONY: install-server # [server] build llama.cpp, fetch the model, build+install rag-mcp + marketplace-mcp, deploy units
-install-server: build-llama fetch-model build-rag build-marketplace deploy-units
+.PHONY: install-server # [server] build llama.cpp, fetch the model, build+install marketplace-mcp, deploy units
+install-server: build-llama fetch-model build-marketplace deploy-units
 	@echo "install-server complete. Nothing was restarted — 'make restart-server' when ready."
 
 .PHONY: install-designer # [server] install/update the Interior Designer model in Open WebUI (OpenAI; needs OPENAI_API_KEY in deploy/openwebui/.env)
@@ -134,9 +135,13 @@ install-designer:
 install-marketplace:
 	python3 deploy/openwebui/install_marketplace.py
 
+.PHONY: install-thinking # [server] install/update the per-chat Thinking switch in Open WebUI and attach it to the local model
+install-thinking:
+	python3 deploy/openwebui/install_thinking.py
+
 .PHONY: test-openwebui # [server] unit-test the Open WebUI tools inside the running container (it has their deps)
 test-openwebui:
-	cd deploy/openwebui && tar c tools tests owui.py install_marketplace.py models | docker exec -i open-webui sh -c \
+	cd deploy/openwebui && tar c tools functions tests owui.py install_marketplace.py install_function.py install_thinking.py models | docker exec -i open-webui sh -c \
 	  'd=$$(mktemp -d) && tar x --no-same-owner -C $$d && cd $$d && python -m unittest discover -s tests; s=$$?; rm -rf $$d; exit $$s'
 
 .PHONY: install-tools # [server] put the pipeline binaries (ingest, index, parse, embed, fetch) on PATH

@@ -19,10 +19,9 @@ def call(method: str, path: str, body: dict | None = None) -> tuple[int, dict | 
     return owui.call(method, f"/api/v1/functions{path}", body)
 
 
-def main() -> None:
-    if len(sys.argv) != 3:
-        sys.exit(__doc__)
-    path, function_id = Path(sys.argv[1]), sys.argv[2]
+def install(path: Path, function_id: str, make_global: bool = True) -> dict:
+    """Create or update the function, make it Active, and Global when `make_global` (a function
+    that is not global runs only on the models whose `meta.filterIds` name it)."""
     content = path.read_text()
     form = {
         "id": function_id,
@@ -30,7 +29,6 @@ def main() -> None:
         "content": content,
         "meta": {"description": owui.frontmatter(content, "description"), "manifest": {}},
     }
-
     # A missing function answers 401, not 404.
     exists = call("GET", f"/id/{function_id}")[0] == 200
     action, endpoint = ("update", f"/id/{function_id}/update") if exists else ("create", "/create")
@@ -40,14 +38,21 @@ def main() -> None:
     print(f"{action}d {function_id}")
 
     function = call("GET", f"/id/{function_id}")[1]
-    # These endpoints flip the stored value, so call them only when the flag is off.
-    for flag, toggle in (("is_active", "toggle"), ("is_global", "toggle/global")):
-        if not function[flag]:
+    # These endpoints flip the stored value, so call them only when the flag is wrong.
+    for flag, toggle, wanted in (("is_active", "toggle", True),
+                                 ("is_global", "toggle/global", make_global)):
+        if function[flag] != wanted:
             status, function = call("POST", f"/id/{function_id}/{toggle}")
             if status != 200:
                 sys.exit(f"{toggle} failed: HTTP {status}")
-
     print({key: function[key] for key in ("type", "name", "is_active", "is_global")})
+    return function
+
+
+def main() -> None:
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    install(Path(sys.argv[1]), sys.argv[2])
 
 
 if __name__ == "__main__":
