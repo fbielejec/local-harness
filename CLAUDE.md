@@ -729,6 +729,43 @@ Running list of follow-ups (check off as done; newest at the bottom).
     image appears inline.
   - [ ] Try `gpt-image-2` / `input_fidelity=high` (tool valves) against `gpt-image-1.5`.
   - [ ] Check the current OpenAI API data-retention terms (design doc, Privacy).
+- [ ] **Qwen4-35B-A3B — candidate successor to Qwen3.6** (released 2026-12-04, assessed the same
+  day). **Decision: wait ~1 week** (until ~2026-12-11) for Unsloth quant re-uploads and llama.cpp
+  fixes (day-0 arch code, Unsloth CI trouble at launch, official benchmarks "being finalized"), then
+  re-run the 2026-11-28 measurements and switch if it ties or beats them and VRAM holds.
+  - **What it is:** Apache-2.0, text+image+video in, 1M context, MTP head inside every quant,
+    `reasoning_effort` `xhigh`/`high` (default)/`low`/`off` (`enable_thinking=false` ≡ `off`),
+    `preserve_thinking` on by default. Claimed ≥ Qwen3.8-27B dense, ≈ Qwen3.8-Flash-Next.
+  - **Why it should run at today's speed (don't re-derive):** the MoE trunk in `config.json` is
+    **identical** to Qwen3.6 — 40 layers, hidden 2048, 256 experts, 8 routed + 1 shared, expert
+    width 512, 16 Q / 2 KV heads, vocab 248320 — so the per-token CPU expert read (our bottleneck)
+    is unchanged. New: 1 in 4 layers is Qwen Sparse Attention (an indexer picks ≤ 2,048 tokens:
+    should hold up better at depth), 4 gated residual streams, and a **20.5B-param n-gram table
+    ("engram"/PLE) at layer 2** of which each token reads only 16 rows. The "3.8B active" (vs 3B)
+    headline does not change expert bytes. Expected: tg@16k ~11–13 (MTP off), ~15–18 t/s in chat
+    with MTP 2 (Unsloth: acceptance 0.89 @1, 0.68 @2, ~0.5 @3; depth 2 recommended).
+  - **Fit:** `unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS` = **19.11 GiB** main split + **10.73 GiB**
+    engram split (IQ4_NL), ~30 GiB download (disk had 314 GB free). The engram is mmapped and read
+    on demand from NVMe (both drives are NVMe), not held in RAM. Resident ≈ +2.15 GiB over Qwen3.6:
+    `MemAvailable` was ~7 GiB with Qwen3.6 loaded, so ~5 GiB after (no swap). Fallback
+    `UD-Q3_K_XL` (18.03 GiB main). **Open risk: VRAM** — 3,830/4,096 MiB used today, and QSA's
+    indexer + new ops on Pascal sm_61 CUDA are unproven. Vision mmproj (0.84 GiB) won't fit the card
+    alongside, and MTP + `--mmproj` were mutually exclusive in `8e23278`.
+  - **Upgrade work:**
+    1. New clone `~/Programs/llama.cpp-2612` at master ≥ PR #33626 (b12966+); `8e23278` fails
+       with `unknown pre-tokenizer type: 'qwen4'`. Keep `llama.cpp-2611` for rollback. Build with
+       few jobs while the service runs (~7 GiB free, no swap: OOM kills llama-server).
+    2. `make fetch-model MODEL=unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS`; verify against `x-linked-etag`.
+    3. Bench (service stopped, real terminal): `llama-bench -d 16384`, the four chat prompts with
+       MTP off / 2, VRAM, and thinking `low` (Qwen3.6 thinking was unusable: 4k tokens per translation).
+    4. Unit: `--load-mode none` → `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`.
+    5. `resolve_model_path` (`deploy/install/lib.sh`) **dies "ambiguous" on split GGUFs** (two
+       files match `*UD-IQ4_XS*.gguf`): pick the `-00001-of-` file, or pass `MODEL_PATH`.
+    6. Thinking filter: consider sending `reasoning_effort: low` instead of plain `enable_thinking`.
+    7. After the swap: Open WebUI re-grant routine (see *Base model change*), `make
+       install-marketplace`, `make install-thinking`. Run the agent-pack gate on both models.
+  - Sources: HF blog `huggingface.co/blog/qwen4` · `unsloth.ai/docs/models/qwen4` ·
+    `huggingface.co/unsloth/Qwen4-35B-A3B-GGUF`.
 
 ## Docs
 
